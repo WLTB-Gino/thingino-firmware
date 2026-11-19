@@ -18,6 +18,7 @@
 #include <linux/pm_runtime.h>
 #include <linux/mmc/sdio.h>
 #include <linux/scatterlist.h>
+#include <linux/slab.h>
 #include <linux/version.h>
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0))
 #include <linux/sched/clock.h>
@@ -50,14 +51,6 @@ extern "C" {
 
 #define gpio_reg_writel(addr, val)            *((volatile unsigned int *)(addr)) = val;
 
-/* Hi3861L cold-reset at driver load.
-   The chip self-boots SPC021 and announces WLAN_READY + grants HCC credits
-   once, ~1-2s after power-on. A late insmod misses that, so the device
-   heartbeats but never reports ready / grants credits. Pulse the chip reset at
-   probe so it re-boots while this driver enumerates and is listening.
-   GPIO82 = PC18, active-low (matches the vendor hi3881 rst_gpio default). */
-#define HI3861L_RST_GPIO            82
-
 /* Scatter-gather data transfer does not move data on the jzmmc PIO host
    (DMALEN:0, blks:0/1 timeout). Use the linear writesb/readsb path instead. */
 /* #define _SCATTER_LIST_MEMORY */
@@ -70,17 +63,6 @@ static struct sdio_device_id const g_oal_sdio_ids[] = {
     { SDIO_DEVICE(HISDIO_VENDOR_ID_HISI, HISDIO_PRODUCT_ID_HISI) },
     {},
 };
-
-static hi_void hi3861l_chip_reset(hi_void)
-{
-    (void)gpio_request(HI3861L_RST_GPIO, "hi3861l_rst");  /* ok if already owned */
-    gpio_direction_output(HI3861L_RST_GPIO, 0);           /* assert reset (low)  */
-    msleep(50);
-    gpio_set_value(HI3861L_RST_GPIO, 1);                  /* release (high)      */
-    gpio_free(HI3861L_RST_GPIO);
-    msleep(500);   /* let the chip's SDIO slave come up before we enumerate */
-    oam_warning_log0("hi3861l_chip_reset: pulsed rst gpio82, chip re-booting");
-}
 
 static hi_void oal_sdio_print_state(hi_u32 old_state, hi_u32 new_state)
 {
@@ -330,7 +312,6 @@ hi_s32 oal_sdio_transfer_rx_reserved_buff(const oal_channel_stru *hi_sdio)
     }
 
     ret = oal_sdio_readsb(hi_sdio->func, 0, hi_sdio->rx_buf, ul_extend_len);
-
     return ret;
 }
 
@@ -399,31 +380,18 @@ hi_s32 oal_sdio_tranfer_commit_memory(const oal_channel_stru *hi_sdio,
     } else {
         sum_len = hi_byte_align(sum_len, HISDIO_BLOCK_SIZE);
     }
-
     oal_sdio_claim_host(hi_sdio->func);
-    /* jzmmc PIO stalls on a multi-block CMD53 (blks:1/5). Transfer the FIFO
-       one block at a time so each block is a CMD53 the PIO path completes. */
-    {
-        hi_u32 off;
-        hi_u8 *buf = (rw == SDIO_WRITE) ? hi_sdio->tx_buf : hi_sdio->rx_buf;
-        ret = 0;
-        for (off = 0; off < sum_len; off += HISDIO_BLOCK_SIZE) {
-            hi_u32 chunk = sum_len - off;
-            if (chunk > HISDIO_BLOCK_SIZE) {
-                chunk = HISDIO_BLOCK_SIZE;
-            }
-            if (rw == SDIO_WRITE) {
-                ret = oal_sdio_writesb(hi_sdio->func, 0, buf + off, chunk);
-            } else {
-                ret = oal_sdio_readsb(hi_sdio->func, 0, buf + off, chunk);
-            }
-            if (ret) {
-                break;
-            }
-        }
+    /* A transfer of exactly 512 bytes must go out as one block, not as a
+       512-byte byte-mode CMD53 (count field 0). */
+    hi_sdio->func->card->quirks |= MMC_QUIRK_BROKEN_BYTE_MODE_512;
+    /* One CMD53 for the whole transfer: the chip treats each CMD53 as a
+       complete transfer, so it must never be split into chunks. */
+    if (rw == SDIO_WRITE) {
+        ret = oal_sdio_writesb(hi_sdio->func, 0, hi_sdio->tx_buf, sum_len);
+    } else {
+        ret = oal_sdio_readsb(hi_sdio->func, 0, hi_sdio->rx_buf, sum_len);
     }
     oal_sdio_release_host(hi_sdio->func);
-
     /* copy received data to netbuf */
     if (rw == SDIO_READ) {
         oal_copy_data_to_uncbuf(hi_sdio, head, hi_sdio->rx_buf, sum_len);
@@ -715,7 +683,6 @@ hi_s32 oal_sdio_build_rx_list(oal_channel_stru *hi_sdio, hcc_data_queue *head)
 
         hcc_list_add_tail(head, unc_buf);
     }
-
     if (oal_warn_on(hisdio_align_4_or_blk(sum_len) != hi_sdio->sdio_extend->xfer_count)) {
         oam_warning_log3("{[WIFI][E]scatt total len[0x%x] should = xfercount[0x%x],after pad len:0x%x}",
             sum_len, hi_sdio->sdio_extend->xfer_count, hisdio_align_4_or_blk(sum_len));
@@ -735,7 +702,6 @@ failed_unc_buf_alloc:
     }
     return -OAL_ENOMEM;
 }
-
 hi_s32 oal_sdio_dev_init(oal_channel_stru *hi_sdio)
 {
     struct sdio_func   *func = HI_NULL;
@@ -776,8 +742,13 @@ hi_s32 oal_sdio_dev_init(oal_channel_stru *hi_sdio)
 
     oal_enable_sdio_state(hi_sdio, OAL_SDIO_ALL);
     oal_sdio_release_host(hi_sdio->func);
-
+    /* The chip's extend area (credits) reads as zero for about a second
+       after the function is enabled; give it time before hcc starts. */
+    msleep(1500);
     return HI_SUCCESS;
+
+
+
 failed_enable_func1:
 failed_clear_func1_int:
 failed_set_block_size:
@@ -834,19 +805,18 @@ static hi_void oal_sdio_remove(struct sdio_func *func)
     sdio_set_drvdata(func, NULL);
     oam_error_log0("Hisilicon connectivity sdio driver has been removed.");
 }
-
 static hi_s32 oal_sdio_extend_buf_get(const oal_channel_stru *hi_sdio)
 {
-    hi_s32 ret = 0;
-    hi_u32 i;
-    hi_u8 *dst = (hi_u8 *)hi_sdio->sdio_extend;
-    /* The jzmmc host corrupts the 80-byte block read of this region; read it
-       byte-by-byte over CMD52 so comm_reg/xfer_count are trustworthy. */
-    for (i = 0; i < sizeof(hisdio_extend_func); i++) {
-        dst[i] = sdio_readb(hi_sdio->func, HISDIO_EXTEND_BASE_ADDR + i, &ret);
+    hi_s32 ret;
+
+    ret = oal_sdio_memcpy_fromio(hi_sdio->func, (hi_void *)hi_sdio->sdio_extend,
+        HISDIO_EXTEND_BASE_ADDR, sizeof(hisdio_extend_func));
+    if (ret != HI_SUCCESS) {
+        oam_error_log1("sdio extend read failed, ret=%d", ret);
     }
-    return HI_SUCCESS;
+    return ret;
 }
+
 static hi_s32 oal_sdio_get_func1_int_status(const oal_channel_stru *hi_sdio, hi_u8 *int_stat)
 {
     hi_s32 ret = 0;
@@ -890,11 +860,6 @@ hi_s32 oal_sdio_msg_irq(oal_channel_stru *hi_sdio)
     if (!msg) {
         return HI_SUCCESS;
     }
-    if (msg == (1u << D2H_MSG_HEARTBEAT)) {
-        if (printk_ratelimit()) oam_warning_log1("DBG msg_irq heartbeat msg=0x%x", msg);
-    } else {
-        oam_warning_log1("DBG msg_irq GOT msg=0x%x", msg);
-    }
     if (test_bit(D2H_MSG_DEVICE_PANIC, &msg_tmp)) {
         oal_disable_sdio_state(hi_sdio, OAL_SDIO_ALL);
     }
@@ -928,14 +893,24 @@ hi_s32 oal_sdio_msg_irq(oal_channel_stru *hi_sdio)
 
 hi_s32 oal_sdio_get_credit(const oal_channel_stru *hi_sdio, hi_u32 *uc_hipriority_cnt)
 {
-    hi_s32 ret = 0;
-    hi_u32 credit = 0;
-    /* stock reads the credit reg with the host claimed, via CMD53 incrementing
-       (sdio_memcpy_fromio). A CMD52 read on an unclaimed host returns 0. */
+    hi_s32 ret;
+    hi_u8 *buf = kzalloc(128, GFP_KERNEL);
+
+    if (buf == HI_NULL) {
+        return -1;
+    }
+    /* read ONLY the 4 credit bytes at 0x3c, as upstream does. A read that
+       starts at 0x30 also reads the chip's interrupt status, and that can
+       clear a pending "data ready" flag before the rx thread has seen it. */
     oal_sdio_claim_host(hi_sdio->func);
-    ret = oal_sdio_memcpy_fromio(hi_sdio->func, &credit, HISDIO_EXTEND_CREDIT_ADDR, sizeof(credit));
+    ret = oal_sdio_memcpy_fromio(hi_sdio->func, buf, HISDIO_EXTEND_CREDIT_ADDR, 4);
     oal_sdio_release_host(hi_sdio->func);
-    *uc_hipriority_cnt = credit;
+    if (ret == 0) {
+        memcpy(uc_hipriority_cnt, buf, 4);
+    } else {
+        oam_error_log1("sdio credit read failed, ret=%d", ret);
+    }
+    kfree(buf);
     return ret;
 }
 
@@ -1000,10 +975,7 @@ hi_s32 oal_sdio_data_sg_irq(oal_channel_stru *hi_sdio)
     if (oal_unlikely(ret)) {
         return -OAL_EFAIL;
     }
-    if (printk_ratelimit())
-        oam_warning_log2("DBG data_sg xfer=0x%x cr0=0x%x", xfer_count, hi_sdio->sdio_extend->comm_reg[0]);
     if (xfer_count == 0 || xfer_count > SDIO_MAX_XFER_LEN) {
-        if (printk_ratelimit()) oam_warning_log1("DBG data_sg bad xfer=0x%x, skip", xfer_count);
         return HI_SUCCESS;
     }
     /* beacuse get buf may cost lot of time, so release bus first */
@@ -1040,25 +1012,20 @@ hi_s32 oal_sdio_do_isr(oal_channel_stru *hi_sdio)
         return HI_SUCCESS;
     }
 
-    if (int_mask & HISDIO_FUNC1_INT_DREADY) {
-        oam_warning_log1("do_isr int_mask=0x%x DREADY", int_mask);
-    } else if (printk_ratelimit()) {
-        oam_warning_log1("do_isr int_mask=0x%x", int_mask);
-    }
+    /* Clear the interrupts this handler owns (DREADY|RERROR|MFARM) BEFORE
+       reading the data. Clearing afterwards can wipe a DREADY the chip
+       raises for the next transfer while this one is being read, and the
+       chip then waits forever. ACK (0x8) is left to oal_sdio_send_msg. */
+    sdio_writeb(hi_sdio->func, (hi_u8)(int_mask & HISDIO_FUNC1_INT_MASK), 0x08, &aret);
 
     if (int_mask & HISDIO_FUNC1_INT_MFARM) {
         (void)oal_sdio_msg_irq(hi_sdio);
     }
 
     if (int_mask & HISDIO_FUNC1_INT_DREADY) {
-        (void)oal_sdio_extend_buf_get(hi_sdio); /* CMD52 fill comm_reg/xfer for scatter sizing */
+        (void)oal_sdio_extend_buf_get(hi_sdio); /* xfer_count + comm_reg for rx sizing */
         dret = oal_sdio_data_sg_irq(hi_sdio);
     }
-
-        /* clear only the interrupts the ISR owns (DREADY|RERROR|MFARM).
-     * ACK (0x8) belongs to oal_sdio_send_msg's synchronous poll now -
-     * do NOT W1C it here or we steal it out from under the sender. */
-    sdio_writeb(hi_sdio->func, (hi_u8)(int_mask & HISDIO_FUNC1_INT_MASK), 0x08, &aret);
 
     return dret;
 }
@@ -1252,8 +1219,6 @@ hi_s32 oal_sdio_func_probe(oal_channel_stru *hi_sdio, hi_s32 sdio_dev_num)
         return -OAL_EFAIL;
     }
     oal_init_completion(&g_sdio_driver_complete);
-    hi3861l_chip_reset();   /* TEST: do NOT warm-reset a freshly cold-booted chip */
-    
 
     ret = oal_sdio_detectcard_to_core(sdio_dev_num);
     if (ret) {
