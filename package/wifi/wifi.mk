@@ -192,8 +192,8 @@ define WIFI_INSTALL_TARGET_CMDS
 
 	# Wireless service script
 	$(WIFI_TEMPLATE_PYTHON) $(WIFI_TEMPLATE_RENDERER) --template $(WIFI_PKGDIR)/files/S36wireless.in \
-		--output $(TARGET_DIR)/etc/init.d/S10wireless $(WIFI_TEMPLATE_VARS)
-	chmod 0755 $(TARGET_DIR)/etc/init.d/S10wireless
+		--output $(TARGET_DIR)/etc/init.d/S36wireless $(WIFI_TEMPLATE_VARS)
+	chmod 0755 $(TARGET_DIR)/etc/init.d/S36wireless
 
 	# WPA supplicant script (runs before network, so DHCP can get a lease)
 	sed -e 's,@WLAN_STA_NETDEV@,$(WIFI_STA_NETDEV),g' \
@@ -222,6 +222,13 @@ define WIFI_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/usr/sbin/mmc_gpio ; \
 	else \
 		$(INSTALL) -D -m 0755 $(WIFI_PKGDIR)/files/mmc_gpio_pb \
+			$(TARGET_DIR)/usr/sbin/mmc_gpio ; \
+	fi
+
+	# Driver-specific SDIO pin-mux override (pull-ups on PB09/PB10 for
+	# Hi3861L boards whose DAT0 pull-down kills write-status polling).
+	if [ "$(WLAN_MODULE_NAME)" = "hichannel" ]; then \
+		$(INSTALL) -D -m 0755 $(WIFI_HICHANNEL_PKGDIR)/files/mmc_gpio_pb_hichannel \
 			$(TARGET_DIR)/usr/sbin/mmc_gpio ; \
 	fi
 

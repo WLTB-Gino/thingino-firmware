@@ -1,0 +1,20 @@
+#!/bin/sh
+
+# SDIO pin-mux for Hi3861L boards on MSC1 (PB bank, PB08-PB10).
+#
+# Same as package/wifi's mmc_gpio_pb, but with pull-ups on CMD/DAT0
+# (PB09/PB10): the CG721's DAT0 line carries a pull-down from the stock
+# design that kills write-status polling; pull-ups on both lines are what
+# make SDIO transfers pass on this hardware (jzmmc NOSTS patch 0102).
+
+set_gpio() {
+	echo "Set GPIO $1 to F$2 D$3"
+	gpio-diag mode "$1" "func$2"
+	gpio-diag drive "$1" "$3"
+}
+
+set_gpio pb08 1 2
+set_gpio pb09 1 1
+set_gpio pb10 1 1
+gpio-diag bias pb09 up
+gpio-diag bias pb10 up
