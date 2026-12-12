@@ -89,7 +89,8 @@
     liveState = s;
     const running = s.running === true;
     const recording = s.recording === true;
-    const stream = s.stream != null ? String(s.stream) : getValue(recStream) || "0";
+    const stream =
+      s.stream != null ? String(s.stream) : getValue(recStream) || "0";
 
     if (recState) {
       if (!running) {
@@ -105,7 +106,8 @@
     }
 
     if (recFile) {
-      recFile.textContent = running && recording && s.file ? s.file : "no active file";
+      recFile.textContent =
+        running && recording && s.file ? s.file : "no active file";
     }
 
     if (recStats) {
@@ -124,7 +126,9 @@
       recToggle.classList.toggle("btn-danger", recording);
       recToggle.classList.toggle("btn-success", !recording);
       if (recToggleLabel) {
-        recToggleLabel.textContent = recording ? `Stop ${streamName(stream)}` : `REC ${streamName(stream)}`;
+        recToggleLabel.textContent = recording
+          ? `Stop ${streamName(stream)}`
+          : `REC ${streamName(stream)}`;
       }
     }
 
@@ -143,7 +147,10 @@
       });
       const payload = await response.json();
       const data = (payload && payload.data) || {};
-      applyLiveState({ ...(data.status || {}), running: data.running === true });
+      applyLiveState({
+        ...(data.status || {}),
+        running: data.running === true,
+      });
     } catch (err) {
       applyLiveState({ running: false });
     }
@@ -162,7 +169,12 @@
     try {
       const params = new URLSearchParams();
       params.set("action", action);
-      params.set("stream", liveState.stream != null ? String(liveState.stream) : getValue(recStream) || "0");
+      params.set(
+        "stream",
+        liveState.stream != null
+          ? String(liveState.stream)
+          : getValue(recStream) || "0",
+      );
       const response = await fetch(API_URL, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -193,7 +205,8 @@
     const rec = data.recording || {};
     if (recEnabled) recEnabled.checked = boolFromValue(rec.enabled);
     if (recMode) recMode.value = rec.mode || "continuous";
-    if (recStream) recStream.value = rec.stream != null ? String(rec.stream) : "0";
+    if (recStream)
+      recStream.value = rec.stream != null ? String(rec.stream) : "0";
     if (recAudio) recAudio.checked = rec.audio !== false;
     if (recSegmentMinutes) recSegmentMinutes.value = rec.segment_minutes ?? 5;
     if (recPrebuffer) recPrebuffer.value = rec.prebuffer_sec ?? 5;
