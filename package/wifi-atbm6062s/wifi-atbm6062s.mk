@@ -67,6 +67,13 @@ define WIFI_ATBM6062S_COPY_CONFIG
 	if ! grep -q 'BIT16 release verify timeout' $(@D)/hal_apollo/hwio_sdio.c; then \
 		echo "ERROR: boot-release patch did not land"; exit 1; \
 	fi
+	# READBACK DIAGNOSTIC: dump got-vs-expected firmware bytes after download
+	# (pre-release). Splits host-write-path corruption from chip-side init
+	# failure for the 60050 freeze. Diagnostic-only, never fails the download.
+	python3 $(WIFI_ATBM6062S_PKGDIR)/patch-readback-diag.py $(@D)/hal_apollo/fwio.c
+	if ! grep -q 'RDBK ITCM' $(@D)/hal_apollo/fwio.c; then \
+		echo "ERROR: readback-diag patch did not land"; exit 1; \
+	fi
 	cp $(@D)/Kbuild.4.4 $(@D)/Kbuild
 endef
 
