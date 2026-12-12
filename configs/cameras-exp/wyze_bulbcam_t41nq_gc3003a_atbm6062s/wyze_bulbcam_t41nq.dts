@@ -1002,7 +1002,6 @@
 			enable_cpm_tx_tuning;
 			ingenic,wp-gpios = <0x00>;
 			ingenic,rst-gpios = <0x00>;
-			mmc-pwrseq = <0x17>;
 		};
 
 		ipu@0x13080000 {
@@ -1054,18 +1053,36 @@
 		};
 	};
 
+	gpio-leds {
+		compatible = "gpio-leds";
+
+		led_r {
+			label = "led_r";
+			gpios = <0x05 0x07 0x00 0x00>;
+			default-state = "off";
+		};
+	};
+
+	/* WiFi reset (GPIO 72 / PC8, active-low) is released by S36wireless via
+	 * gpio.wlan in thingino.json.
+	 *
+	 * mmc0_pwrseq (PB29 = GPIO 61): the ATBM6062S power-enable line, stock
+	 * wired to msc0's pwrseq. HISTORY: mmc1_pwrseq (GPIO 72) was removed in
+	 * build4 (wrong pin — chip reset is NOT PC8); mmc0_pwrseq was removed in
+	 * build12 over a pin clash with thingino.json gpio.mmc_power — that was
+	 * the wrong call: the JSON claim lost, not the DT node. Evidence chain:
+	 * build8 (pwrseq present, DT stock-identical) → full probe chain OK
+	 * (diag11: Probe called → atbm_sdio_probe:v12 → hw_priv); every build
+	 * from build12 on (pwrseq gone) → atbm_wlan: probe of -88 (MIPS EILSEQ
+	 * = CRC) on the first FBR CMD52 write, before "Probe called" — chip
+	 * powers up dirty without its PB29 power pulse. Fix = restore stock node
+	 * and DROP gpio.mmc_power from thingino.json (S09mmc must not drive
+	 * PB29). Vendor post_power_on() also re-drives PB29 high on every msc0
+	 * power cycle; with a TF card seated that only happens at boot. */
 	mmc0_pwrseq {
 		compatible = "mmc-pwrseq-simple";
 		reset-gpios = <0x05 0x1d 0x00 0x00>;
 		linux,phandle = <0x15>;
 		phandle = <0x15>;
-	};
-
-	mmc1_pwrseq {
-		compatible = "mmc-pwrseq-simple";
-		power-off-delay-us = <0x186a0>;
-		reset-gpios = <0x06 0x08 0x01 0x00>;
-		linux,phandle = <0x17>;
-		phandle = <0x17>;
 	};
 };
