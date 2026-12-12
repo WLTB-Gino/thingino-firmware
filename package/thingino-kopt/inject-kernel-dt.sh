@@ -547,7 +547,8 @@ V4L2_SENSORS = {
         "clocks = <&cgu T40_CLK_CIM1>;\n\t\t/* 27 MHz is an integer divide of the 891 MHz EPLL */\n"
         "\t\tassigned-clocks = <&cgu T40_CLK_EPLL>, <&cgu T40_CLK_CIM1>;\n"
         "\t\tassigned-clock-parents = <0>, <&cgu T40_CLK_EPLL>;\n"
-        "\t\tassigned-clock-rates = <891000000>, <27000000>;", 91, None, MIPI(324000000)),
+        "\t\tassigned-clock-rates = <891000000>, <27000000>;\n"
+        "\t\tgalaxycore,fpn-reduction;", 91, None, MIPI(324000000)),
     ("t41", "gc4023"): (0, 0x29, "galaxycore,gc4023",
         "clocks = <&cgu T41_CLK_CIM>;\n\t\t/* 27 MHz divides the 1080 MHz VPLL the boot loader leaves running */\n"
         "\t\tassigned-clocks = <&cgu T41_CLK_CIM>;\n"
