@@ -1002,6 +1002,7 @@
 			enable_cpm_tx_tuning;
 			ingenic,wp-gpios = <0x00>;
 			ingenic,rst-gpios = <0x00>;
+			mmc-pwrseq = <0x17>;
 		};
 
 		ipu@0x13080000 {
@@ -1063,8 +1064,26 @@
 		};
 	};
 
-	/* WiFi reset (GPIO 72 / PC8, active-low) is released by S36wireless via
-	 * gpio.wlan in thingino.json.
+	/* WiFi reset (GPIO 72 / PC8) is owned by mmc1_pwrseq (stock-identical,
+	 * active-low pulse + 100ms power-off delay) — NOT by S36wireless
+	 * gpio.wlan anymore.
+	 *
+	 * mmc1_pwrseq (PC8 = GPIO 72, ACTIVE-LOW): the ATBM6062S WiFi/BLE COMB
+	 * chip's reset line, stock wired to msc1's pwrseq with
+	 * power-off-delay-us = 100000. HISTORY: REMOVED in build4 with the note
+	 * "wrong pin — chip reset is NOT PC8" — THAT CALL WAS WRONG. The carved
+	 * stock DTB (wyze_bulb_cam_stock.bin @0x300c4, decompiled) is ground
+	 * truth: msc@13070000 carries mmc-pwrseq = <0x17> → mmc1_pwrseq {
+	 * reset-gpios = <0x06 0x08 0x01 0x00> } = gpc pin 8, flag 0x1 =
+	 * ACTIVE-LOW + power-off-delay-us = <0x186a0> (100ms). Symptom of its
+	 * absence: SDIO enumeration is clean (ROM CMD52 works, high-speed
+	 * entered, chipver 0x5a reads fine, fw download bytes go out) but the
+	 * chip CPU never boots — frozen at pc:[60050] (ITCM entry +0x50), BIT16
+	 * never sets, driver loops fw reload forever. Same class as the mmc0
+	 * -88 bug: chip powers up dirty without its reset pulse. No build ever
+	 * tested with this node present (deleted build4, before first probe
+	 * success). gpio.wlan REMOVED from thingino.json — S36wireless must not
+	 * drive PC8; pwrseq owns it.
 	 *
 	 * mmc0_pwrseq (PB29 = GPIO 61): the ATBM6062S power-enable line, stock
 	 * wired to msc0's pwrseq. HISTORY: mmc1_pwrseq (GPIO 72) was removed in
@@ -1084,5 +1103,13 @@
 		reset-gpios = <0x05 0x1d 0x00 0x00>;
 		linux,phandle = <0x15>;
 		phandle = <0x15>;
+	};
+
+	mmc1_pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		power-off-delay-us = <0x186a0>;
+		reset-gpios = <0x06 0x08 0x01 0x00>;
+		linux,phandle = <0x17>;
+		phandle = <0x17>;
 	};
 };
