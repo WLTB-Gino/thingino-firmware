@@ -1001,8 +1001,22 @@
 			non-removable;
 			enable_cpm_tx_tuning;
 			ingenic,wp-gpios = <0x00>;
-			ingenic,rst-gpios = <0x00>;
-			mmc-pwrseq = <0x17>;
+			/* CAM4 RECIPE (build20): WiFi reset pin held STATIC-HIGH by
+			 * thingino.json gpio "wlan": 72 (U-Boot hog from earliest boot
+			 * + S36wireless re-affirm at module load on 4.4). NO runtime
+			 * pulse. Mirrors configs/cameras/wyze_cam4_t41nq_* — the
+			 * hw-validated STABLE profile for the SAME T41NQ + ATBM6062S
+			 * (same atbm6062s package, same kernel): its msc1 carries no
+			 * mmc-pwrseq, only a parsed-but-never-driven ingenic,rst-gpios
+			 * cosmetic. HISTORY (why stock's node was dropped): build16-19
+			 * pulse attempts all froze the chip CPU at pc:[60050] (BIT16
+			 * never set); build19's RDBK readback proved fw bytes never
+			 * land (0xff) while cmd/addr paths respond — the runtime pulse
+			 * re-powers the chip RAM gates right as firmware streams in.
+			 * Stock pulses ONCE before the chip's first enumeration; our
+			 * pwrseq re-powers on every scan/reload. Static high = stock's
+			 * end state without re-gating resets mid-boot. */
+			ingenic,rst-gpios = <0x06 0x08 0x01 0x00>;
 		};
 
 		ipu@0x13080000 {
@@ -1064,26 +1078,32 @@
 		};
 	};
 
-	/* WiFi reset (GPIO 72 / PC8) is owned by mmc1_pwrseq (stock-identical,
-	 * active-low pulse + 100ms power-off delay) — NOT by S36wireless
-	 * gpio.wlan anymore.
+	/* WiFi reset (GPIO 72 / PC8): STATIC-HOLD recipe (build20), adopted from
+	 * configs/cameras/wyze_cam4_t41nq_* — the hw-validated STABLE profile
+	 * for the SAME T41NQ + ATBM6062S. Its msc1 has NO mmc-pwrseq and its
+	 * thingino.json has NO "wlan" in-kernel driver claim either — PC8 is
+	 * held high statically from before the kernel boots via the profile
+	 * json gpio map (U-Boot hog injector), and nothing ever pulses it.
 	 *
-	 * mmc1_pwrseq (PC8 = GPIO 72, ACTIVE-LOW): the ATBM6062S WiFi/BLE COMB
-	 * chip's reset line, stock wired to msc1's pwrseq with
-	 * power-off-delay-us = 100000. HISTORY: REMOVED in build4 with the note
-	 * "wrong pin — chip reset is NOT PC8" — THAT CALL WAS WRONG. The carved
-	 * stock DTB (wyze_bulb_cam_stock.bin @0x300c4, decompiled) is ground
-	 * truth: msc@13070000 carries mmc-pwrseq = <0x17> → mmc1_pwrseq {
-	 * reset-gpios = <0x06 0x08 0x01 0x00> } = gpc pin 8, flag 0x1 =
-	 * ACTIVE-LOW + power-off-delay-us = <0x186a0> (100ms). Symptom of its
-	 * absence: SDIO enumeration is clean (ROM CMD52 works, high-speed
-	 * entered, chipver 0x5a reads fine, fw download bytes go out) but the
-	 * chip CPU never boots — frozen at pc:[60050] (ITCM entry +0x50), BIT16
-	 * never sets, driver loops fw reload forever. Same class as the mmc0
-	 * -88 bug: chip powers up dirty without its reset pulse. No build ever
-	 * tested with this node present (deleted build4, before first probe
-	 * success). gpio.wlan REMOVED from thingino.json — S36wireless must not
-	 * drive PC8; pwrseq owns it.
+	 * mmc1_pwrseq (PC8 = GPIO 72) REMOVED in build20. HISTORY: restored
+	 * stock-identical in build16, polarity flipped active-high in build17
+	 * (vendor 4.4.94 pwrseq_simple pre/post is inverted vs mainline), and
+	 * 100ms power-off-delay kernel-patched in build18 — all three froze the
+	 * chip CPU at pc:[60050] (BIT16 never sets). Build19's RDBK readback
+	 * (reads back region heads over SDIO before CPU release) proved WHY:
+	 * ITCM head read back `64 80 03 00 ff ff ff ff` vs expected
+	 * `64 80 03 00 78 7f 03 00` — first bytes are bus-handshake residue,
+	 * bulk is 0xff = chip RAM/wordline power gates shut while the chip is
+	 * unbooted. The fw download "succeeds" (CMD53 acked) but bytes never
+	 * persist: the mmc1 pwrseq power sequence re-powers the chip's RAM
+	 * gates at scan time and again on every reload cycle, and the firmware
+	 * streams into dead gates. Stock pulses once at power-up, BEFORE the
+	 * chip's first enumeration; every later scan (incl. fw reloads) finds
+	 * it alive. Our pwrseq re-powers on every scan — wrong on cycles 2+.
+	 * cam4's validated answer: hold the reset line statically high and let
+	 * the chip's internal power-on state do the job. thingino.json
+	 * "wlan": 72 RESTORED (build20) — U-Boot hog drives PC8 high from
+	 * earliest boot; S36wireless re-affirms at module load on 4.4.
 	 *
 	 * mmc0_pwrseq (PB29 = GPIO 61): the ATBM6062S power-enable line, stock
 	 * wired to msc0's pwrseq. HISTORY: mmc1_pwrseq (GPIO 72) was removed in
@@ -1103,20 +1123,5 @@
 		reset-gpios = <0x05 0x1d 0x00 0x00>;
 		linux,phandle = <0x15>;
 		phandle = <0x15>;
-	};
-
-	mmc1_pwrseq {
-		compatible = "mmc-pwrseq-simple";
-		power-off-delay-us = <0x186a0>;
-		/* Stock cell flag = 0x1 (active-low), BUT our 4.4.94 vendor
-		 * pwrseq_simple sets pre_power_on=0 / post_power_on=1 logical —
-		 * INVERTED vs mainline (pre=1/post=0). With active-low that held
-		 * PC8 LOW through the scan (build16: mmc1 silent, no CMD5, no
-		 * "new SDIO card"). Flag 0x0 makes the vendor code produce
-		 * stock's physical waveform: PC8 low during pre_power_on,
-		 * released high before the bus scans. */
-		reset-gpios = <0x06 0x08 0x00 0x00>;
-		linux,phandle = <0x17>;
-		phandle = <0x17>;
 	};
 };

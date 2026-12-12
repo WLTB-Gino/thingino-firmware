@@ -6,6 +6,7 @@
     "led_b": 38,
     "led_r": 39,
     "mmc_cd": 57,
-    "speaker": 63
+    "speaker": 63,
+    "wlan": 72
   }
 }
