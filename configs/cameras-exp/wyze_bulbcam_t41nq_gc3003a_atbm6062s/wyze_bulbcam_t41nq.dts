@@ -1108,7 +1108,14 @@
 	mmc1_pwrseq {
 		compatible = "mmc-pwrseq-simple";
 		power-off-delay-us = <0x186a0>;
-		reset-gpios = <0x06 0x08 0x01 0x00>;
+		/* Stock cell flag = 0x1 (active-low), BUT our 4.4.94 vendor
+		 * pwrseq_simple sets pre_power_on=0 / post_power_on=1 logical —
+		 * INVERTED vs mainline (pre=1/post=0). With active-low that held
+		 * PC8 LOW through the scan (build16: mmc1 silent, no CMD5, no
+		 * "new SDIO card"). Flag 0x0 makes the vendor code produce
+		 * stock's physical waveform: PC8 low during pre_power_on,
+		 * released high before the bus scans. */
+		reset-gpios = <0x06 0x08 0x00 0x00>;
 		linux,phandle = <0x17>;
 		phandle = <0x17>;
 	};
