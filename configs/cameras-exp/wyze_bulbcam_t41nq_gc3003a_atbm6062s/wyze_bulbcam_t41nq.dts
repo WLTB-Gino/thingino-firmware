@@ -196,6 +196,33 @@
 				ingenic,pull-gpios-high = <0x55555555>;
 				linux,phandle = <0x08>;
 				phandle = <0x08>;
+
+				/* BUILD23: PA3 power-enable hog.
+				 *
+				 * Evidence chain: (1) stock's ONLY register poke is
+				 * GPDCR bit 3 = port-A io-power-domain, i.e. PA3's
+				 * io ring; (2) PXPIN PA3 reads LOW on all our builds
+				 * while the chip's RAM arrays read 0xff (unpowered-
+				 * SRAM signature); (3) build22 falsified the reset
+				 * polarity theory (stock-exact ACTIVE_LOW flags ->
+				 * chip no longer even enumerates; 18-21 active-high
+				 * DID enumerate), so the reset wave is not the rail.
+				 * Stock module never maps GPIO 0x1001_01xx, so the
+				 * rail owner is board-level; PA3-high + io-domain is
+				 * the remaining stock-parity lever.
+				 *
+				 * gpio-hog = kernel claims the pin at controller
+				 * probe (~0.26s) and drives it HIGH from boot,
+				 * before mmc1/pwrseq/driver exist. Active-high flags
+				 * cell (0x00) - DTS flag, not the PC8 DTB flags cell
+				 * that bit us in build22.
+				 */
+				wifi_pwr_pa3 {
+					gpio-hog;
+					gpios = <3 0x00 0x00>;
+					output-high;
+					line-name = "atbm6062s power enable";
+				};
 			};
 
 			gpb {
@@ -1097,6 +1124,26 @@
 	 * persist and the chip CPU never leaves its reset vector.
 	 * Carried as thingino.json wlan_io_poke {addr,value} + the S36wireless
 	 * stock-parity poke block; inert on boards without the key.
+	 * BUILD21 VERDICT: poke fires and latches (GPDCR 0x10010100=0x8
+	 * readback) but RDBK still 24/32 on cold boot -> poke alone is
+	 * NOT the fix.
+	 *
+	 * BUILD23 REVERT of reset-gpios to <0x06 0x08 0x00 0x00> (build21
+	 * enumeration-proven state). BUILD22 (stock-exact 0x01 flags =
+	 * GPIO_ACTIVE_LOW) FALSIFIED the stock-polarity theory: vendor
+	 * pwrseq (pre=assert, post=release; INVERTED vs upstream) held
+	 * PC8 physical LOW through module load and the chip NEVER
+	 * ENUMERATED (no mmc1 SDIO card, zero RDBK lines). Builds 18-21
+	 * (0x00 -> PC8 HIGH) DID enumerate then failed RAM commit at
+	 * ITCM+0x50 (RDBK 24/32). So in OUR tree PC8 HIGH is required
+	 * for enumeration; stock's flags cell does not transfer because
+	 * stock's pwrseq CODE differs from ours even if the DTB matches.
+	 *
+	 * BUILD23 = this revert + PA3 gpio-hog (see gpa node) as the
+	 * single new test delta. Honored-by-kernel notes retained:
+	 * ingenic_of_gpio_xlate passes args[1] to gpiolib,
+	 * of_find_gpio maps bit0 to GPIO_ACTIVE_LOW, vendor pwrseq
+	 * drives via gpiod_* (flag applies).
 	 *
 	 * mmc0_pwrseq (PB29 = GPIO 61): TF-slot power-enable, stock-identical,
 	 * untouched since build13. Vendor post_power_on() re-drives PB29 high
