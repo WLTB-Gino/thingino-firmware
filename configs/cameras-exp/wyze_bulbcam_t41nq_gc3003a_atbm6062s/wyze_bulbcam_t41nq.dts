@@ -1001,22 +1001,18 @@
 			non-removable;
 			enable_cpm_tx_tuning;
 			ingenic,wp-gpios = <0x00>;
-			/* CAM4 RECIPE (build20): WiFi reset pin held STATIC-HIGH by
-			 * thingino.json gpio "wlan": 72 (U-Boot hog from earliest boot
-			 * + S36wireless re-affirm at module load on 4.4). NO runtime
-			 * pulse. Mirrors configs/cameras/wyze_cam4_t41nq_* — the
-			 * hw-validated STABLE profile for the SAME T41NQ + ATBM6062S
-			 * (same atbm6062s package, same kernel): its msc1 carries no
-			 * mmc-pwrseq, only a parsed-but-never-driven ingenic,rst-gpios
-			 * cosmetic. HISTORY (why stock's node was dropped): build16-19
-			 * pulse attempts all froze the chip CPU at pc:[60050] (BIT16
-			 * never set); build19's RDBK readback proved fw bytes never
-			 * land (0xff) while cmd/addr paths respond — the runtime pulse
-			 * re-powers the chip RAM gates right as firmware streams in.
-			 * Stock pulses ONCE before the chip's first enumeration; our
-			 * pwrseq re-powers on every scan/reload. Static high = stock's
-			 * end state without re-gating resets mid-boot. */
-			ingenic,rst-gpios = <0x06 0x08 0x01 0x00>;
+			ingenic,rst-gpios = <0x00>;
+			/* BUILD21: STOCK-IDENTICAL (full DTB diff vs carved stock flash:
+			 * /tmp/stock.dts) — msc1 carries mmc-pwrseq = <0x17> and NO rst-gpio.
+			 * The cam4 static-hold recipe (build20) is a WRONG transplant: cam4's
+			 * board genuinely wires no pwrseq on msc1; THIS board does, and
+			 * diag19+diag20 RDBK proved the reset waveform irrelevant anyway
+			 * (pulse and static hold both leave chip RAM reading 0xff).
+			 * The real unreplicated stock delta is a USERSPACE register poke:
+			 * stock S19insmod_driver does `devmem 0x10010104 32 0x8` right
+			 * before insmod — carried by thingino.json wlan_io_poke + the
+			 * S36wireless stock-parity poke block. */
+			mmc-pwrseq = <0x17>;
 		};
 
 		ipu@0x13080000 {
@@ -1078,46 +1074,42 @@
 		};
 	};
 
-	/* WiFi reset (GPIO 72 / PC8): STATIC-HOLD recipe (build20), adopted from
-	 * configs/cameras/wyze_cam4_t41nq_* — the hw-validated STABLE profile
-	 * for the SAME T41NQ + ATBM6062S. Its msc1 has NO mmc-pwrseq and its
-	 * thingino.json has NO "wlan" in-kernel driver claim either — PC8 is
-	 * held high statically from before the kernel boots via the profile
-	 * json gpio map (U-Boot hog injector), and nothing ever pulses it.
+	/* WiFi chip sequencing (BUILD21 = stock-identical + stock userspace poke):
 	 *
-	 * mmc1_pwrseq (PC8 = GPIO 72) REMOVED in build20. HISTORY: restored
-	 * stock-identical in build16, polarity flipped active-high in build17
-	 * (vendor 4.4.94 pwrseq_simple pre/post is inverted vs mainline), and
-	 * 100ms power-off-delay kernel-patched in build18 — all three froze the
-	 * chip CPU at pc:[60050] (BIT16 never sets). Build19's RDBK readback
-	 * (reads back region heads over SDIO before CPU release) proved WHY:
-	 * ITCM head read back `64 80 03 00 ff ff ff ff` vs expected
-	 * `64 80 03 00 78 7f 03 00` — first bytes are bus-handshake residue,
-	 * bulk is 0xff = chip RAM/wordline power gates shut while the chip is
-	 * unbooted. The fw download "succeeds" (CMD53 acked) but bytes never
-	 * persist: the mmc1 pwrseq power sequence re-powers the chip's RAM
-	 * gates at scan time and again on every reload cycle, and the firmware
-	 * streams into dead gates. Stock pulses once at power-up, BEFORE the
-	 * chip's first enumeration; every later scan (incl. fw reloads) finds
-	 * it alive. Our pwrseq re-powers on every scan — wrong on cycles 2+.
-	 * cam4's validated answer: hold the reset line statically high and let
-	 * the chip's internal power-on state do the job. thingino.json
-	 * "wlan": 72 RESTORED (build20) — U-Boot hog drives PC8 high from
-	 * earliest boot; S36wireless re-affirms at module load on 4.4.
+	 * mmc1_pwrseq (PC8 = GPIO 72, active-high for this vendor kernel's
+	 * inverted pre/post sequence, 100ms power-off-delay honoured via the
+	 * pwrseq-delay kernel patch): restored stock-identical. RDBK forensics
+	 * (build19 pulse / build20 static hold) proved the reset waveform does
+	 * NOT gate fw persistence — chip RAM reads 0xff either way, fw dies at
+	 * ITCM+0x50 with BIT16 never set.
 	 *
-	 * mmc0_pwrseq (PB29 = GPIO 61): the ATBM6062S power-enable line, stock
-	 * wired to msc0's pwrseq. HISTORY: mmc1_pwrseq (GPIO 72) was removed in
-	 * build4 (wrong pin — chip reset is NOT PC8); mmc0_pwrseq was removed in
-	 * build12 over a pin clash with thingino.json gpio.mmc_power — that was
-	 * the wrong call: the JSON claim lost, not the DT node. Evidence chain:
-	 * build8 (pwrseq present, DT stock-identical) → full probe chain OK
-	 * (diag11: Probe called → atbm_sdio_probe:v12 → hw_priv); every build
-	 * from build12 on (pwrseq gone) → atbm_wlan: probe of -88 (MIPS EILSEQ
-	 * = CRC) on the first FBR CMD52 write, before "Probe called" — chip
-	 * powers up dirty without its PB29 power pulse. Fix = restore stock node
-	 * and DROP gpio.mmc_power from thingino.json (S09mmc must not drive
-	 * PB29). Vendor post_power_on() also re-drives PB29 high on every msc0
-	 * power cycle; with a TF card seated that only happens at boot. */
+	 * The actual missing piece (found in carved stock rootfs
+	 * x-sq-1b0724/etc/init.d/S19insmod_driver): stock USERSPACE pokes
+	 * GPIO-controller register 0x10010104 = 0x8 immediately before
+	 * insmod atbm606x_wifi6_sdio.ko wifi_bt_comb=1. The stock KO does NOT
+	 * contain this poke (0 hits in disassembly) — it is a board bring-up
+	 * step done in stock's init script only. Best-fit interpretation:
+	 * per-port IO-power/drive enable (GPIO_IOBASE + portA + 0x104, same
+	 * undocumented 0x100-0x108 block as W43T's io-power-domain GPDCR),
+	 * plausibly PA3 gating the WiFi module's VCC/rail while PC8 is reset.
+	 * Fits the evidence: chip IO ring enumerates fine (always-on rail),
+	 * RAM arrays read 0xff (gated rail off) so firmware bytes never
+	 * persist and the chip CPU never leaves its reset vector.
+	 * Carried as thingino.json wlan_io_poke {addr,value} + the S36wireless
+	 * stock-parity poke block; inert on boards without the key.
+	 *
+	 * mmc0_pwrseq (PB29 = GPIO 61): TF-slot power-enable, stock-identical,
+	 * untouched since build13. Vendor post_power_on() re-drives PB29 high
+	 * on every msc0 power cycle; with a TF card seated that only happens
+	 * at boot. */
+	mmc1_pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		power-off-delay-us = <0x186a0>;
+		reset-gpios = <0x06 0x08 0x00 0x00>;
+		linux,phandle = <0x17>;
+		phandle = <0x17>;
+	};
+
 	mmc0_pwrseq {
 		compatible = "mmc-pwrseq-simple";
 		reset-gpios = <0x05 0x1d 0x00 0x00>;

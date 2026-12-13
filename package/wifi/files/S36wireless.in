@@ -400,7 +400,33 @@ start() {
 		echo "Module $WLAN_MODULE_NAME is already loaded"
 	else
 		echo "Loading $WLAN_MODULE_NAME module with parameters $WLAN_MODULE_OPTS"
-		if ! modprobe $WLAN_MODULE_NAME $WLAN_MODULE_OPTS; then
+		# A driver that hangs in probe (insmod stuck in D-state) must never
+		# wedge init: load in the background, poll with kill -0 (never
+		# wait — kill -9 does not reap a D-state task), cap at 30s.
+		# STOCK PARITY POKE (bulbcam class): some boards enable the WiFi
+		# module's IO-power/drive gate with a raw GPIO-controller register
+		# poke right before the driver loads (stock Wyze bulb cam
+		# S19insmod_driver: devmem 0x10010104 32 0x8 — not in the driver).
+		# Without it the chip enumerates but its RAM reads 0xff and firmware
+		# never boots. Gated by json (wlan_io_poke); absent key = untouched.
+		POKE_ADDR=$(jct "$WLAN_CONFIG_JSON" get wlan_io_poke.addr 2>/dev/null)
+		POKE_VAL=$(jct "$WLAN_CONFIG_JSON" get wlan_io_poke.value 2>/dev/null)
+		if [ -n "$POKE_ADDR" ] && [ -n "$POKE_VAL" ] && command -v devmem >/dev/null 2>&1; then
+			echo "WiFi IO poke: devmem $POKE_ADDR 32 $POKE_VAL"
+			devmem "$POKE_ADDR" 32 "$POKE_VAL"
+		fi
+		modprobe $WLAN_MODULE_NAME $WLAN_MODULE_OPTS &
+		MODLOAD_PID=$!
+		MODLOAD_N=0
+		while kill -0 $MODLOAD_PID 2>/dev/null && [ $MODLOAD_N -lt 30 ]; do
+			sleep 1
+			MODLOAD_N=$((MODLOAD_N + 1))
+		done
+		if kill -0 $MODLOAD_PID 2>/dev/null; then
+			kill -9 $MODLOAD_PID 2>/dev/null
+			echo "WARNING: $WLAN_MODULE_NAME load timed out after 30s, continuing boot" >&2
+		fi
+		if ! grep -q "^$WLAN_MODULE_NAME\b" /proc/modules; then
 			if [ "$WIFI_BUS" = "1" ]; then
 				echo "Failed to load $WLAN_MODULE_NAME module" >&2
 				exit 1

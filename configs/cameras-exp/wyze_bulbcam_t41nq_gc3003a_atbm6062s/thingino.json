@@ -2,11 +2,17 @@
   "gpio": {
     "button_reset": 62,
     "ir850": 81,
-    "ircut": [50, 49],
+    "ircut": [
+      50,
+      49
+    ],
     "led_b": 38,
     "led_r": 39,
     "mmc_cd": 57,
-    "speaker": 63,
-    "wlan": 72
+    "speaker": 63
+  },
+  "wlan_io_poke": {
+    "addr": "0x10010104",
+    "value": "0x8"
   }
 }
