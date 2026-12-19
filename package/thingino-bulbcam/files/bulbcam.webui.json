@@ -1,0 +1,32 @@
+{
+  "name": "bulbcam",
+  "label": "Wyze Bulb Cam",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddSettings",
+      "position": "after:GPIO pins",
+      "items": [
+        {
+          "label": "Bulb Cam lighting",
+          "href": "/config-bulbcam.html"
+        }
+      ]
+    }
+  ],
+  "scripts": [],
+  "styles": [],
+  "preview": {
+    "scripts": [],
+    "html": null
+  },
+  "featureFlags": {
+    "bulbcam": true
+  },
+  "cgi": [
+    "/x/json-bulbcam.cgi"
+  ],
+  "pages": [
+    "/config-bulbcam.html"
+  ]
+}
