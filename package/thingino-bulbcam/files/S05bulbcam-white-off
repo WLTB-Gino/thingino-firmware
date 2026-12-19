@@ -1,0 +1,29 @@
+#!/bin/sh
+# bulb-cam floodlight off-state guard.
+#
+# On the PWM build the kernel PWM driver owns the floodlight pad (PB16,
+# PWM7) once its channel is enabled; a disabled channel leaves the pad on
+# GPIO function. This ensures the channel is DISABLED at boot/stop without
+# ever driving a GPIO level: the lamp polarity is not proven (build33 work
+# order), so no script here may gpio-set the pin. pwm_level from
+# /etc/thingino.json stays the initial application setting for the web UI
+# and pwm-ctrl. On kernels without the PWM driver this exits immediately
+# (zero behavior change vs b36).
+# Installed by thingino-bulbcam; runs before S05gpio.
+# shellcheck disable=SC2317
+
+ensure_off() {
+	for chip in /sys/class/pwm/pwmchip*; do
+		[ -d "$chip" ] || continue
+		# channel 7 = the floodlight pad (PB16) per t41-pwm-channels.py
+		if [ -d "$chip/pwm7" ] || echo 7 >"$chip/export" 2>/dev/null; then
+			[ -w "$chip/pwm7/enable" ] && echo 0 >"$chip/pwm7/enable" 2>/dev/null
+		fi
+	done
+}
+
+case "$1" in
+start | stop | restart) ensure_off ;;
+esac
+
+exit 0

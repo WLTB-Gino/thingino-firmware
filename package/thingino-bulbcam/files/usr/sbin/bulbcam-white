@@ -1,0 +1,113 @@
+#!/bin/sh
+# bulbcam-white — white floodlight brightness via PWM7/PB16 (Wyze bulb cam).
+#
+# GPIO ON/OFF stays available through /usr/sbin/light (fallback), this tool
+# owns real dimming. Vendor driver facts (drivers/pwm/pwm-ingenic.c, 4.4.94):
+#   - pads mux to PWM only inside the driver's enable(); it uses the legacy
+#     jzgpio_set_func() API, so pinctrl debugfs never shows the claim —
+#     "unclaimed" there does NOT mean the pad is idle.
+#   - request() zeroes duty_cycle; a channel enabled before period/duty are
+#     written holds constant-low. Always set period+duty BEFORE enable.
+#   - disable() parks the pad back to plain GPIO output.
+#
+# Usage:
+#   bulbcam-white <0-100>        set brightness percent
+#   bulbcam-white on             restore last brightness (default pwm_level)
+#   bulbcam-white off            0% and disable (pad parked GPIO)
+#   bulbcam-white read           current duty percent
+#
+# Brightness state persists across calls in /var/run; "on" after off
+# restores the last nonzero level. GPIO48 must not be simultaneously
+# exported through sysfs while PWM runs — this script unexports it first.
+
+CHIP=/sys/class/pwm/pwmchip0
+CHAN=7
+P=$CHIP/pwm$CHAN
+LEVELFILE=/var/run/bulbcam-white-level
+DEFAULT_LEVEL=30
+GPIO=48
+
+err() { echo "bulbcam-white: $*" >&2; exit 1; }
+
+pwm_available() {
+	[ -d "$CHIP" ] && [ -e "$CHIP/export" ] || return 1
+	grep -qE '^ *[0-9]+ +\[PWM7\]' /sys/kernel/debug/pwm 2>/dev/null ||
+		[ -d "$P" ]
+}
+
+unexport_gpio() {
+	# drop any sysfs ownership so the PWM mux (func2) is not fighting it
+	if [ -e /sys/class/gpio/gpio$GPIO ]; then
+		echo "$GPIO" > /sys/class/gpio/unexport 2>/dev/null
+	fi
+}
+
+read_level() {
+	if [ -r "$LEVELFILE" ]; then
+		cat "$LEVELFILE"
+	else
+		echo "$DEFAULT_LEVEL"
+	fi
+}
+
+set_brightness() {
+	level=$1
+	case "$level" in
+		''|*[!0-9]*) err "level must be 0-100" ;;
+	esac
+	[ "$level" -le 100 ] || err "level must be 0-100"
+
+	pwm_available || err "PWM7 not available (kernel without PWM_CHANNEL7_PB16?)"
+
+	unexport_gpio
+
+	# export + configure in the driver-mandated order: period, duty, enable
+	if [ ! -d "$P" ]; then
+		echo "$CHAN" > "$CHIP/export" 2>/dev/null || err "cannot export PWM$CHAN"
+	fi
+	period=40000   # 40us = 25kHz: far above flicker, fine for a lamp driver
+	duty=$((period * level / 100))
+	echo "$period" > "$P/period" 2>/dev/null || err "cannot set period"
+	if [ "$level" -eq 0 ]; then
+		echo 0 > "$P/enable" 2>/dev/null
+		echo 0 > "$P/duty_cycle" 2>/dev/null
+		rm -f "$LEVELFILE"
+		echo "off (duty 0%)"
+		return 0
+	fi
+	echo "$duty" > "$P/duty_cycle" 2>/dev/null || err "cannot set duty"
+	echo 1 > "$P/enable" 2>/dev/null || err "cannot enable PWM$CHAN"
+
+	# verify the driver accepted the duty (readback beats hope)
+	got=$(cat "$P/duty_cycle" 2>/dev/null)
+	[ "$got" = "$duty" ] || err "duty readback mismatch (set $duty got $got)"
+	echo "$level" > "$LEVELFILE"
+	echo "${level}% (duty $duty ns)"
+}
+
+case "$1" in
+	''|help|-h|--help)
+		echo "Usage: $0 <0-100|on|off|read>" >&2
+		exit 1
+		;;
+	on)
+		set_brightness "$(read_level)"
+		;;
+	off)
+		set_brightness 0
+		;;
+	read)
+		if [ -e "$P" ] && [ "$(cat "$P/enable" 2>/dev/null)" = "1" ]; then
+			duty=$(cat "$P/duty_cycle" 2>/dev/null)
+			period=$(cat "$P/period" 2>/dev/null)
+			[ -n "$duty" ] && [ -n "$period" ] && [ "$period" -gt 0 ] &&
+				echo "$((duty * 100 / period))" ||
+				echo "0"
+		else
+			echo "0"
+		fi
+		;;
+	*)
+		set_brightness "$1"
+		;;
+esac

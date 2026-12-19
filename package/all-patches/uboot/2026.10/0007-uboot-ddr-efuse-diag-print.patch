@@ -1,0 +1,128 @@
+From: Gino (WLTB) <gino@wltechblog.com>
+Subject: [PATCH 7/7] ddr: innophy: eFuse DDR_PAR + MRS wire-word diag prints
+
+Bulb-cam build2 diagnostic layer, strictly zero behavioral change:
+
+The vendor SPL reads a per-die eFuse pair (physical 0x13540241/0x13540245),
+prints "DDR_PAR of eFuse: %x %x" and, when the pair is non-zero,
+Hamming-decodes per-die drive/ODT/skew calibration before DRAM training.
+This port never reads the pair - it trains with the static par[] table
+transcribed into the DTB. On dies whose fuse values differ from those
+defaults that difference is the leading suspect for silent boot death
+(camera never reaches DRAM-ready).
+
+Everything here is compile-time gated behind RAM_INGENIC_DDR_EFUSE_DIAG
+(default n), so no other board's binary changes:
+
+ * At the top of ingenic_ddr_sdram_init(): reproduce the vendor's unaligned
+   eFuse read (LE byte-shift form of the lwl/lwr pair) and print the raw
+   pair in the vendor's exact format string, plus which vendor path the
+   pair implies (zero -> defaults; all-ones -> blank die, decode yields
+   par 0x266; other -> per-die data present).
+
+ * At the top of the DDR3 MRS sequence in ddrc_dfi_init(): print the four
+   wire words about to be written to DDRC_LMR(+0x18), in write order, MR1
+   with the T41 kgd patch applied exactly as the write site computes it.
+   A stock-vs-thingino boot comparison becomes a one-look UART diff.
+
+No register write, delay, or ordering is touched; ddr_writel/ddr_readl
+call counts are asserted unchanged by the generator.
+
+Signed-off-by: Gino (WLTB) <gino@wltechblog.com>
+---
+--- a/drivers/ram/ingenic/Kconfig
++++ b/drivers/ram/ingenic/Kconfig
+@@ -16,6 +16,18 @@
+ 	  Ported from vendor U-Boot 2013 branch T41-1.2.6
+ 	  (arch/mips/cpu/xburst2/ddr_innophy.c).
+ 
++config RAM_INGENIC_DDR_EFUSE_DIAG
++	bool "DDR init: print eFuse DDR_PAR + MRS wire-word diagnostics"
++	depends on ARCH_XBURST
++	help
++	  Before DDR init and at DDR3 MRS-pack time, print the per-die
++	  eFuse DDR_PAR pair using the vendor SPL's exact format string
++	  ("DDR_PAR of eFuse: %x %x") plus a path-taken flag, and the four
++	  DDR3 MRS wire words in write order. Strictly a diagnostic: the
++	  driver still trains with the static par[] table exactly as
++	  before. For bring-up on dies whose eFuse calibration differs
++	  from the transcribed defaults.
++
+ config RAM_INGENIC_DDR_T31
+ 	bool "Ingenic T31/T23 (XBurst1) DDR controller + Innophy PHY"
+ 	depends on RAM
+--- a/drivers/ram/ingenic/ddr_innophy.c
++++ b/drivers/ram/ingenic/ddr_innophy.c
+@@ -197,6 +197,29 @@
+ #define MR_DDR3(mr) (dlmr | DDRC_LMR_START | DDRC_LMR_CMD_LMR | \
+ 		     (((mr) & 0xffff) << DDRC_LMR_DDR_ADDR_BIT) | \
+ 		     ((((mr) >> 16) & 0x7) << DDRC_LMR_BA_BIT))
++#if IS_ENABLED(CONFIG_RAM_INGENIC_DDR_EFUSE_DIAG)
++		/*
++		 * DIAGNOSTIC ONLY: the four DDR3 MRS words this sequence is
++		 * about to write to DDRC_LMR(+0x18), in write order, exactly
++		 * as packed (MR1 with the T41 kgd patch applied). Stock-vs-
++		 * thingino comparison is then a one-look UART diff.
++		 */
++		{
++			u32 w1;
++			if (v->family == INGENIC_DDR_FAMILY_T40
++#ifdef CONFIG_SOC_A1
++			    || v->family == INGENIC_DDR_FAMILY_A1
++#endif
++			   )
++				w1 = MR_DDR3(v->mr1);
++			else
++				w1 = (MR_DDR3(v->mr1) & ~0x266000) |
++				     (kgd_rtt_dic << 12);
++			printf("DDR3 MRS wires: mr2=%08x mr3=%08x mr1=%08x mr0=%08x\n",
++			       MR_DDR3(v->mr2), MR_DDR3(v->mr3), w1,
++			       MR_DDR3(v->mr0));
++		}
++#endif
+ 		ddr_writel(p, 0, DDRC_LMR); udelay(5);
+ 		ddr_writel(p, MR_DDR3(v->mr2), DDRC_LMR);
+ 		udelay(5);
+@@ -336,6 +359,42 @@
+ 	bool is_t40 = (v->family == INGENIC_DDR_FAMILY_T40);
+ 	int ret;
+ 
++#if IS_ENABLED(CONFIG_RAM_INGENIC_DDR_EFUSE_DIAG)
++	/*
++	 * DIAGNOSTIC ONLY - no effect on any register write below.
++	 *
++	 * The vendor SPL reads two unaligned u32s at physical
++	 * 0x13540241/0x13540245 (eFuse DDR_PAR pair), prints
++	 * "DDR_PAR of eFuse: %x %x" and, when the pair is non-zero,
++	 * Hamming-decodes per-die drive/ODT/skew calibration before
++	 * training. This port trains with the static par[] table and
++	 * never reads the pair. This block reproduces the vendor read
++	 * (LE byte-shift form of the lwl/lwr pair) and prints:
++	 *   - the raw pair, in the vendor's exact format string, so a
++	 *     stock-vs-thingino UART capture diffs line-for-line;
++	 *   - which path the vendor would take (zero pair -> defaults;
++	 *     all-ones -> blank die, decode lands on par 0x266; other ->
++	 *     per-die data present).
++	 * Death here means the SPL died BEFORE DDR init; silence after
++	 * the SPL banner means death inside it.
++	 */
++	{
++		u32 w0 = readl((void __iomem *)0xb3540240u);
++		u32 w1 = readl((void __iomem *)0xb3540244u);
++		u32 w2 = readl((void __iomem *)0xb3540248u);
++		u32 ef_lo = (w0 >> 8) | (w1 << 24);	/* u32 @ ...241 */
++		u32 ef_hi = (w1 >> 8) | (w2 << 24);	/* u32 @ ...245 */
++
++		printf("DDR_PAR of eFuse: %x %x\n", ef_lo, ef_hi);
++		if ((ef_lo | ef_hi) == 0)
++			printf("DDR_PAR: zero pair (stub/erased gate - vendor takes defaults)\n");
++		else if (ef_lo == 0xffffffff && ef_hi == 0xffffffff)
++			printf("DDR_PAR: all-ones pair (blank die - vendor decode yields 0x266)\n");
++		else
++			printf("DDR_PAR: data pair (vendor Hamming-decodes per-die values)\n");
++	}
++#endif
++
+ 	debug("ingenic-ddr: init (%u MHz, family %d)\n",
+ 	      v->ddr_hz / 1000000, v->family);
+ 

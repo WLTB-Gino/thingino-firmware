@@ -197,32 +197,19 @@
 				linux,phandle = <0x08>;
 				phandle = <0x08>;
 
-				/* BUILD23: PA3 power-enable hog.
+				/* PA3 power enable: moved to U-Boot (build24).
 				 *
-				 * Evidence chain: (1) stock's ONLY register poke is
-				 * GPDCR bit 3 = port-A io-power-domain, i.e. PA3's
-				 * io ring; (2) PXPIN PA3 reads LOW on all our builds
-				 * while the chip's RAM arrays read 0xff (unpowered-
-				 * SRAM signature); (3) build22 falsified the reset
-				 * polarity theory (stock-exact ACTIVE_LOW flags ->
-				 * chip no longer even enumerates; 18-21 active-high
-				 * DID enumerate), so the reset wave is not the rail.
-				 * Stock module never maps GPIO 0x1001_01xx, so the
-				 * rail owner is board-level; PA3-high + io-domain is
-				 * the remaining stock-parity lever.
-				 *
-				 * gpio-hog = kernel claims the pin at controller
-				 * probe (~0.26s) and drives it HIGH from boot,
-				 * before mmc1/pwrseq/driver exist. Active-high flags
-				 * cell (0x00) - DTS flag, not the PC8 DTB flags cell
-				 * that bit us in build22.
+				 * The kernel-side gpio-hog here (build23) failed at
+				 * request time: "requesting hog GPIO atbm6062s power
+				 * enable (chip GPA, offset 3) failed" — gpiod_hog
+				 * gpiolib.c:2276, i.e. the request step itself
+				 * bounced (FLAG_REQUESTED already set or chip->
+				 * request -> pinctrl_request_gpio -EBUSY), so the
+				 * pin was never driven; PXPIN still reads PA3 LOW.
+				 * U-Boot hogs the pin instead (wlan_power=3 in
+				 * thingino.json -> inject-uboot-gpio-dt.sh), from DM
+				 * init until Linux userspace takes over.
 				 */
-				wifi_pwr_pa3 {
-					gpio-hog;
-					gpios = <3 0x00 0x00>;
-					output-high;
-					line-name = "atbm6062s power enable";
-				};
 			};
 
 			gpb {
@@ -1005,12 +992,22 @@
 			cap-mmc-highspeed;
 			max-frequency = <0x15ef3c0>;
 			bus-width = <0x04>;
-			voltage-ranges = <0x708 0xce4>;
+			/* BUILD25 (tmike item 3): 3.3V-only negotiation test — voltage-ranges
+			 * clamped to 3300mV (stock had 1.8-3.3). Driver is SDHCI_QUIRK_NO_1_8_V
+			 * anyway; this removes 1.8V from the OCR window entirely. */
+			voltage-ranges = <0xce4 0xce4>;
 			cd-inverted;
 			ingenic,wp-gpios = <0x00>;
 			ingenic,cd-gpios = <0x05 0x19 0x01 0x00>;
 			ingenic,rst-gpios = <0x00>;
-			mmc-pwrseq = <0x15>;
+			/* BUILD25 (diag24 verdict): mmc-pwrseq REMOVED. The kernel pwrseq
+			 * allocates gpio-61 at probe ("reset" in debugfs), which makes S09mmc's
+			 * `gpio set 61` fail with EBUSY, and every host power-off then asserts
+			 * PB29 LOW (vendor pwrseq_simple pre_power_on writes logical 0) ->
+			 * slot card sits unpowered -> "card never left busy state" / -145 loop.
+			 * Slot power is owned by thingino.json gpio.mmc_power (S09mmc set_power,
+			 * PB29 HIGH) + the u-boot mmc_power_61 hog. Keep cd-inverted: stock has
+			 * it, and it selects CD_GPIO mode + both-edge card-detect IRQ. */
 		};
 
 		msc@0x13070000 {
@@ -1024,6 +1021,10 @@
 			cap-mmc-highspeed;
 			max-frequency = <0x17d7840>;
 			bus-width = <0x04>;
+			/* BUILD25 WiFi experiment (tmike item 7): 1-bit + legacy + 12.5MHz.
+			 * Everything else stock-identical: voltage-ranges, non-removable,
+			 * enable_cpm_tx_tuning all kept. mmc-pwrseq (PC8) KEPT — removing
+			 * it would float PC8 low and hold the chip in reset (no enumeration). */
 			voltage-ranges = <0x708 0xce4>;
 			non-removable;
 			enable_cpm_tx_tuning;
@@ -1099,6 +1100,15 @@
 			gpios = <0x05 0x07 0x00 0x00>;
 			default-state = "off";
 		};
+
+		/* Blue status LED = GPB6 = GPIO 38 (B37P finding: worked when
+		 * driven manually but had no class device; matches the cam4
+		 * sibling's led_b node). */
+		led_b {
+			label = "led_b";
+			gpios = <0x05 0x06 0x00 0x00>;
+			default-state = "off";
+		};
 	};
 
 	/* WiFi chip sequencing (BUILD21 = stock-identical + stock userspace poke):
@@ -1149,18 +1159,14 @@
 	 * untouched since build13. Vendor post_power_on() re-drives PB29 high
 	 * on every msc0 power cycle; with a TF card seated that only happens
 	 * at boot. */
+	/* BUILD25: mmc0_pwrseq node DELETED (was reset-gpios = <0x05 0x1d 0x00 0x00>,
+	 * PB29/GPIO61). See msc0 comment above — the kernel pwrseq was stealing
+	 * gpio-61 from S09mmc and re-asserting it LOW on every power-off. */
 	mmc1_pwrseq {
 		compatible = "mmc-pwrseq-simple";
 		power-off-delay-us = <0x186a0>;
 		reset-gpios = <0x06 0x08 0x00 0x00>;
 		linux,phandle = <0x17>;
 		phandle = <0x17>;
-	};
-
-	mmc0_pwrseq {
-		compatible = "mmc-pwrseq-simple";
-		reset-gpios = <0x05 0x1d 0x00 0x00>;
-		linux,phandle = <0x15>;
-		phandle = <0x15>;
 	};
 };

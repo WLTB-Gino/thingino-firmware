@@ -1,0 +1,23 @@
+#!/bin/sh
+
+# Wyze Bulb Cam T41NQ
+# Factory PA15 (sensor MCLK) drive-strength configuration.
+# PDS3:PDS2:PDS1:PDS0 = 0100 (encoding 4).
+
+case "$1" in
+    start|restart)
+        devmem 0x10010138 32 0x8000
+        devmem 0x10010148 32 0x8000
+        devmem 0x10010154 32 0x8000
+        devmem 0x100101a8 32 0x8000
+        echo "Bulb Cam PA15 drive strength initialized"
+        ;;
+    stop)
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart}"
+        exit 1
+        ;;
+esac
+
+exit 0

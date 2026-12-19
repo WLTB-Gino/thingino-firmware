@@ -1,0 +1,9 @@
+config BR2_PACKAGE_THINGINO_BULBCAM
+	bool "Wyze Bulb Cam board init"
+	depends on BR2_INGENIC_SOC_MODEL = "t41nq"
+	help
+	  Board-specific init for the Wyze Bulb Cam (T41NQ).
+	  Installs S04bulbcam-pa15: factory PA15 (sensor MCLK) drive-strength
+	  configuration via CPM IO-domain devmem pokes. This matches the
+	  stock-vintage board init and is required for GC3003A I2C detection
+	  on this board (proven in the build32 hybrid session).

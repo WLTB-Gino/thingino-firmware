@@ -1,0 +1,26 @@
+#!/bin/sh
+# S06bulbcam-white — park the white floodlight PWM channel at boot.
+#
+# Same intent as S05bulbcam-white-off for the non-PWM kernels: the lamp must
+# not idle bright at boot. On PWM kernels the channel is exported and set to
+# 0% (duty 0, disabled) — the pad ends parked as GPIO by the driver's
+# disable() path, so /usr/sbin/light's GPIO fallback stays coherent. On
+# non-PWM kernels pwmchip0 is absent and this is a no-op.
+
+CHIP=/sys/class/pwm/pwmchip0
+P=$CHIP/pwm7
+
+start() {
+	[ -d "$CHIP" ] || return 0
+	if [ ! -d "$P" ]; then
+		echo 7 > "$CHIP/export" 2>/dev/null || return 0
+	fi
+	echo 0 > "$P/enable" 2>/dev/null
+	echo 0 > "$P/duty_cycle" 2>/dev/null
+}
+
+case "$1" in
+	start) start ;;
+	stop|restart) ;;
+	*) start ;;
+esac
