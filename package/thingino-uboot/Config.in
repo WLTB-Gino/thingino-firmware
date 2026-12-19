@@ -147,6 +147,28 @@ config BR2_PACKAGE_THINGINO_UBOOT_BOOTARGS
 	help
 	  Define additional kernel command-line arguments.
 
+config BR2_PACKAGE_THINGINO_UBOOT_DDR_EFUSE_DIAG
+	bool "DDR init eFuse/MRS diagnostics (SPL serial print)"
+	depends on !BR2_THINGINO_UBOOT_VERSION_2013_07
+	help
+	  Enables RAM_INGENIC_DDR_EFUSE_DIAG in U-Boot: before DDR init the
+	  SPL prints the per-die eFuse DDR_PAR pair in the vendor SPL's exact
+	  format ("DDR_PAR of eFuse: %x %x") plus which vendor decode path
+	  the pair implies, and at DDR3 MRS-pack time prints the four wire words
+	  written to DDRC_LMR. Purely diagnostic - no register write, delay
+	  or ordering changes. Only enable on test builds for a specific
+	  bring-up target.
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_ID_ZBIT
+	bool "Enable U-Boot Zbit (ZB25xxx) SPI flash driver"
+	depends on !BR2_THINGINO_UBOOT_VERSION_2013_07
+	help
+	  Enables CONFIG_SPI_FLASH_ZBIT in U-Boot so the SPL recognizes
+	  Zbit flash chips (ZB25xxx, mfr id 0x5e). Required for boards
+	  shipping ZB25VQ128 and similar parts: without it the SPL dies
+	  at flash probe with an unknown-id error. Harmless on boards
+	  with other flash chips; only the flash-id table gains an entry.
+
 config BR2_PACKAGE_THINGINO_UBOOT_BOOTCMD
 	string "Boot command"
 	help

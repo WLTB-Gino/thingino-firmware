@@ -78,6 +78,57 @@ endef
 UBOOT_PRE_BUILD_HOOKS += THINGINO_UBOOT_ENABLE_NETCONSOLE
 endif
 
+# BUILD25 (tmike item 4): bootdelay=3 so the U-Boot prompt is reachable for
+# on-device mmc0 probing (voltage-select failure forensics). Default was 1.
+# This is a bulb-cam debug convenience, not for upstreaming.
+define THINGINO_UBOOT_BULBCAM_BOOTDELAY
+	sed -i 's/^CONFIG_BOOTDELAY=.*/CONFIG_BOOTDELAY=3/' $(@D)/.config
+	$(UBOOT_KCONFIG_MAKE) olddefconfig
+	@grep -q '^CONFIG_BOOTDELAY=3' $(@D)/.config || { \
+		echo "thingino-uboot: CONFIG_BOOTDELAY=3 did not survive olddefconfig" >&2; \
+		exit 1; \
+	}
+endef
+UBOOT_PRE_BUILD_HOOKS += THINGINO_UBOOT_BULBCAM_BOOTDELAY
+
+# BR2_PACKAGE_THINGINO_UBOOT_DDR_EFUSE_DIAG: bulb-cam bring-up diagnostics.
+# Enables RAM_INGENIC_DDR_EFUSE_DIAG in U-Boot Kconfig (SPL eFuse DDR_PAR
+# print in the vendor format + DDR3 MRS wire-word print). Strictly
+# diagnostic - the patch is written so the DDR init path is byte-identical
+# when the symbol is off (verified: write/delay call counts unchanged), and
+# the symbol defaults to n for every other camera. Post-Enable assert keeps
+# the "silently dropped by olddefconfig" failure mode from shipping a diag
+# build without the prints (same guard the netconsole hook uses).
+ifeq ($(BR2_PACKAGE_THINGINO_UBOOT_DDR_EFUSE_DIAG),y)
+define THINGINO_UBOOT_ENABLE_DDR_EFUSE_DIAG
+	$(call KCONFIG_ENABLE_OPT,CONFIG_RAM_INGENIC_DDR_EFUSE_DIAG,$(@D)/.config)
+	$(UBOOT_KCONFIG_MAKE) olddefconfig
+	@grep -q "^CONFIG_RAM_INGENIC_DDR_EFUSE_DIAG=y" $(@D)/.config || { \
+		echo "thingino-uboot: CONFIG_RAM_INGENIC_DDR_EFUSE_DIAG did not survive olddefconfig; diag prints would be inert" >&2; \
+		exit 1; \
+	}
+endef
+UBOOT_PRE_BUILD_HOOKS += THINGINO_UBOOT_ENABLE_DDR_EFUSE_DIAG
+endif
+
+# BR2_PACKAGE_THINGINO_UBOOT_FLASH_ID_ZBIT: enable U-Boot's built-in Zbit
+# (ZB25xxx) SPI flash driver. Stock Wyze bulb cam ships a ZB25VQ128 (mfr id
+# 0x5e, per tmike's factory UART capture); the U-Boot 2026.10 tree carries
+# the driver behind CONFIG_SPI_FLASH_ZBIT but nothing enables it by default,
+# and an unknown flash id is fatal in SPL. Gate the symbol to 2026.10+ trees
+# (the vendor 2013.07 tree has no Zbit Kconfig entry).
+ifeq ($(BR2_PACKAGE_THINGINO_UBOOT_FLASH_ID_ZBIT),y)
+define THINGINO_UBOOT_ENABLE_FLASH_ID_ZBIT
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SPI_FLASH_ZBIT,$(@D)/.config)
+	$(UBOOT_KCONFIG_MAKE) olddefconfig
+	@grep -q "^CONFIG_SPI_FLASH_ZBIT=y" $(@D)/.config || { \
+		echo "thingino-uboot: CONFIG_SPI_FLASH_ZBIT did not survive olddefconfig; SPL would still reject the flash id" >&2; \
+		exit 1; \
+	}
+endef
+UBOOT_PRE_BUILD_HOOKS += THINGINO_UBOOT_ENABLE_FLASH_ID_ZBIT
+endif
+
 ifeq ($(BR2_PACKAGE_THINGINO_UBOOT_PHY_RESET_AFTER_CONFIG),y)
 UBOOT_MAKE_OPTS += CONFIG_PHY_RESET_AFTER_CONFIG=1
 UBOOT_MAKE_OPTS += CONFIG_GPIO_PHY_RESET=$(call qstrip,$(BR2_PACKAGE_THINGINO_UBOOT_GPIO_PHY_RESET))

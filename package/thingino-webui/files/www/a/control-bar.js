@@ -566,8 +566,8 @@
         type: "button",
         id: "white",
         icon: "bi bi-lightbulb",
-        label: "White LED",
-        title: "White LED",
+        label: "White Light",
+        title: "White Light",
       },
       { type: "divider" },
       {

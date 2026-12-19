@@ -201,6 +201,16 @@ if isinstance(mp, list):
         if isinstance(e, dict) and isinstance(e.get("pin"), int) and e["pin"] >= 0:
             out.append(("mmc_power", e["pin"], 0 if is_true(e.get("active_low")) else 1))
 
+# ---- wlan_power: optional wifi-module power-enable pin --------------------
+# Key only exists on boards that need it (their thingino.json is per-board,
+# so key presence IS the board gate). Emits an active-high hog. Wyze bulbcam
+# stock-firmware parity: stock's only register poke is the port-A io-power
+# domain bit for PA3 (devmem 0x10010104 32 0x8 in its S19insmod_driver) and
+# PA3 reads LOW on thingino while the ATBM6062S's RAM reads 0xff.
+wp = root.get("gpio", {}).get("wlan_power")
+if isinstance(wp, int) and not isinstance(wp, bool) and wp >= 0:
+    out.append(("wlan_power", wp, 1))
+
 # ---- gpio.ircut .. gpio.ircut_4 (+ legacy ircut_sub): park coil pins idle -
 def bool_flag(v, dflt):  # /usr/sbin/ircut bool_flag
     if isinstance(v, bool):
