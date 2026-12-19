@@ -1,0 +1,63 @@
+--- a/sensor-src/t41/gc3003a.c
++++ b/sensor-src/t41/gc3003a.c
+@@ -797,22 +797,37 @@
+ 	return 0;
+ }
+ 
+-static int sensor_set_vflip(struct tx_isp_subdev *sd, int enable) {
+-	int ret = -1;
+-	unsigned char val0 = 0x0;
+-	unsigned char val1 = 0x0;
+-
+-	if (enable & 0x2) {
+-		val0 = 0x02;
+-		val1 = 0x02;
+-	} else {
+-		val0 = 0x00;
+-		val1 = 0x00;
++static int sensor_set_hvflip(struct tx_isp_subdev *sd, int enable) {
++	int ret = 0;
++	uint8_t val, val1;
++
++	/* 2'b01: mirror; 2'b10: flip; 2'b11: mirror & flip */
++	ret += sensor_read(sd, 0x0015, &val);
++	ret += sensor_read(sd, 0x0d15, &val1);
++
++	switch (enable) {
++		case 0:
++			val &= 0xfC;
++			val1 &= 0xfC;
++			break;
++		case 1:
++			val = ((val & 0xfd) | 0x01);
++			val1 = ((val1 & 0xfd) | 0x01);
++			break;
++		case 2:
++			val = ((val & 0xfe) | 0x02);
++			val1 = ((val1 & 0xfe) | 0x02);
++			break;
++		case 3:
++			val |= 0x03;
++			val1 |= 0x03;
++			break;
+ 	}
+-	ret = sensor_write(sd, 0x0d15, val0);
+-	ret += sensor_write(sd, 0x0015, val1);
++
++	ret += sensor_write(sd, 0x0015, val);
++	ret += sensor_write(sd, 0x0d15, val1);
+ 	if (0 != ret)
+-		ISP_ERROR("%s reg write err!!\n");
++		ISP_ERROR("%s flip reg write err!!\n");
+ 
+ 	return ret;
+ }
+@@ -863,7 +878,7 @@
+ 			break;
+ 		case TX_ISP_EVENT_SENSOR_VFLIP:
+ 			if (arg)
+-				ret = sensor_set_vflip(sd, sensor_val->value);
++				ret = sensor_set_hvflip(sd, sensor_val->value);
+ 			break;
+ 		case TX_ISP_EVENT_SENSOR_LOGIC:
+ 			if (arg)
